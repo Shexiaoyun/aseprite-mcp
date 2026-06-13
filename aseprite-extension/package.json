@@ -1,0 +1,14 @@
+{
+  "name": "mcp-bridge",
+  "displayName": "MCP Bridge",
+  "description": "Connects Aseprite to MCP server via WebSocket for AI-assisted pixel art creation",
+  "version": "0.1",
+  "publisher": "aseprite-mcp",
+  "license": "MIT",
+  "categories": ["Scripts"],
+  "contributes": {
+    "scripts": [
+      { "path": "./mcp-bridge.lua" }
+    ]
+  }
+}
