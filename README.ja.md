@@ -8,6 +8,19 @@
 
 ---
 
+## 📋 システム要件
+
+### Aseprite バージョン
+- **最低要件**: Aseprite v1.3-rc5 以降（`app.apiVersion >= 25`）
+- **必要な機能**: 組み込み JSON サポート（`json.encode` / `json.decode`）
+
+拡張機能は初期化時に自動的にバージョンを確認し、WebSocket 経由で現在のバージョンステータスを MCP サーバーに通知します。
+
+### Node.js
+- **バージョン**: v18 以降
+
+---
+
 ## 📐 アーキテクチャ
 
 ```
@@ -32,7 +45,7 @@ Aseprite の `WebSocket()` API は URL に接続する**クライアント**と�
 
 ### 通信フロー
 
-1. **AI クライアント**が MCP stdio を介して **MCP サーバー**に `use_tool` 要求を送信
+1. **AI クライアント**が MCP stdio を介して **MCP サーバー**にツール呼び出し要求を送信
 2. **MCP サーバー**がパラメータを検証し、`request_id` を生成し、**WebSocket** を介して `AsepriteRequest` を送信
 3. **Aseprite 拡張機能**が要求を受信し、適切なツールハンドラにルーティングし、`app.useTool()` を呼び出す
 4. **Aseprite 拡張機能**が同じ `request_id` で三値応答（`completed` / `failed` / `rejected`）を返す
@@ -51,6 +64,7 @@ Aseprite の `WebSocket()` API は URL に接続する**クライアント**と�
 | **プロトコル** | JSON (`AsepriteRequest` / `AsepriteResponse`) | 三値応答モデル |
 | **Aseprite 拡張機能** | Lua (Aseprite API v25+) | WebSocket クライアント、コマンドゲートウェイ、ツールディスパッチ |
 | **ツール実装** | Lua (`app.useTool()`) | ピクセルレベルの描画操作 |
+| **スキル** | DeepChat skill 形式 | AI エージェントのガイド付きワークフローファイル |
 
 ### 主要な設計決定
 
@@ -66,7 +80,7 @@ Aseprite の `WebSocket()` API は URL に接続する**クライアント**と�
 
 ### 前提条件
 
-- **Aseprite**: v1.3-rc5 以降 (`app.apiVersion >= 25`)
+- **Aseprite**: v1.3-rc5 以降（`app.apiVersion >= 25`）
 - **Node.js**: v18 以降
 - **AI クライアント**: Claude Desktop、Cursor、DeepChat、または MCP 対応クライアント
 
@@ -74,7 +88,7 @@ Aseprite の `WebSocket()` API は URL に接続する**クライアント**と�
 
 ```bash
 git clone https://github.com/your-org/aseprite-mcp.git
-cd aseprite-mcp
+cd aseprite-mcp/mcp-server
 npm install
 npm run build
 ```
@@ -107,7 +121,7 @@ npm run build
       "transport": "stdio",
       "command": "node",
       "args": [
-        "C:\\path\\to\\aseprite-mcp\\dist\\index.js"
+        "C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"
       ],
       "env": {
         "ASE_MCP_PORT": "9876"
@@ -126,7 +140,7 @@ npm run build
   "mcpServers": {
     "aseprite": {
       "command": "node",
-      "args": ["C:\\path\\to\\aseprite-mcp\\dist\\index.js"],
+      "args": ["C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"],
       "env": { "ASE_MCP_PORT": "9876" }
     }
   }
@@ -144,7 +158,7 @@ npm run build
       "name": "aseprite",
       "type": "stdio",
       "command": "node",
-      "args": ["C:\\path\\to\\aseprite-mcp\\dist\\index.js"]
+      "args": ["C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"]
     }
   ]
 }
@@ -155,12 +169,137 @@ npm run build
 ```json
 {
   "command": "node",
-  "args": ["/path/to/aseprite-mcp/dist/index.js"],
+  "args": ["/path/to/aseprite-mcp/mcp-server/dist/index.js"],
   "env": { "ASE_MCP_PORT": "9876" }
 }
 ```
 
 > **ポート設定**: デフォルトの WebSocket ポートは `9876` です。`--port` CLI 引数または `ASE_MCP_PORT` 環境変数で上書き可能。
+
+---
+
+## 🧰 利用可能なツール
+
+MCP サーバーは **19 のツール** を登録し、すべてのコア Aseprite 操作をカバーしています：
+
+| ツール | 説明 |
+|--------|------|
+| `use_tool` | 指定座標で任意の Aseprite ツールを実行（鉛筆、消しゴム、塗りつぶし、線、矩形、楕円、選択ツールなど） |
+| `create_sprite` | 指定された寸法とカラーモードで新しいスプライトを作成 |
+| `focus_sprite` | ID、ファイル名、またはインデックスでアクティブスプライトを切り替え |
+| `pixel_edit` | 直接ピクセル操作 — 最もトークン効率の良い描画方法 |
+| `fill_area` | 現在の選択範囲を前景色で塗りつぶし |
+| `flip` | 現在のスプライトまたは選択範囲を水平/垂直に反転（ミラーリング） |
+| `replace_color` | スプライト全体で色を別の色に置換 |
+| `image_filter` | フィルタを適用：ぼかし、シャープ、明るさ/コントラスト、色相/彩度、反転 |
+| `rotate` | 現在のスプライトまたは選択範囲を任意の角度で回転 |
+| `outline` | 現在の選択範囲を色で縁取り |
+| `selection` | 全選択、反転、選択解除、枠線、拡張、または縮小 |
+| `layer_manage` | レイヤーの作成、削除、複製、結合、名前変更、並び替え |
+| `frame_manage` | アニメーションフレームの作成、削除、移動、反転 |
+| `export_png` | 現在のスプライトを PNG ファイルとしてエクスポート |
+| `read_pixels` | アクティブスプライトからピクセルデータを読み取り（オプションの RLE 圧縮対応） |
+| `open_file` | 外部画像ファイルを Aseprite で開く |
+| `import_image` | URL またはローカルファイルパスから画像を現在のスプライトにインポート |
+| `execute_script` | Aseprite で任意の Lua スクリプトを実行（高度な操作のための脱出ハッチ） |
+| `get_sprite_info` | 現在のスプライトのメタデータを取得（寸法、レイヤー、フレーム、パレット） |
+
+### MCP リソース
+
+| リソース URI | 説明 |
+|---|---|
+| `aseprite://sprite/info` | 現在のスプライトメタデータ（寸法、カラーモード、レイヤー/フレーム数） |
+| `aseprite://export/latest` | 最新のエクスポート PNG 画像（base64、`export_png` 呼び出し後に利用可能） |
+
+---
+
+## 🧠 スキル（DeepChat）
+
+このリポジトリには、AI 支援ピクセルアートのためのガイド付き構造化ワークフローを提供する **2 つの DeepChat スキル** が含まれています：
+
+| スキル | 説明 |
+|--------|------|
+| **aseprite-image-drawer** | 最小限のトークンで効率的なピクセル描画 — 自然言語の説明を直接 MCP ツール操作シーケンスに変換（推論なし、説明なし） |
+| **image-to-aseprite** | 外部画像をアニメーション用に最適化された Aseprite レイヤースプライトに変換。マルチモーダル分析 → スマートレイヤー分解 → レイヤーごとの再描画 → エクスポート検証 |
+
+スキルは `skills/` ディレクトリにあり、DeepChat の **設定 → スキル → インストール** からインストールできます。
+
+---
+
+## 📁 プロジェクト構造
+
+```
+aseprite-mcp/
+├── mcp-server/                    # TypeScript MCP サーバー
+│   ├── src/
+│   │   ├── index.ts               # エントリポイント（ブリッジ + MCP サーバー）
+│   │   ├── mcp-server.ts          # MCP サーバーとツール登録
+│   │   ├── ws-bridge.ts           # WebSocket サーバーと要求マッチング
+│   │   ├── protocol.ts            # メッセージプロトコル型
+│   │   ├── tools-proto.ts         # ツール型定義
+│   │   ├── export-cache.ts        # 最新エクスポート PNG キャッシュ（リソース用）
+│   │   └── tools/
+│   │       ├── index.ts           # ツール登録ハブ
+│   │       ├── use-tool.ts
+│   │       ├── create-sprite.ts
+│   │       ├── focus-sprite.ts
+│   │       ├── pixel-edit.ts
+│   │       ├── fill-area.ts
+│   │       ├── flip.ts
+│   │       ├── replace-color.ts
+│   │       ├── image-filter.ts
+│   │       ├── rotate.ts
+│   │       ├── outline.ts
+│   │       ├── selection.ts
+│   │       ├── layer-manage.ts
+│   │       ├── frame-manage.ts
+│   │       ├── export-png.ts
+│   │       ├── read-pixels.ts
+│   │       ├── open-file.ts
+│   │       ├── import-image.ts
+│   │       └── execute-script.ts
+│   ├── dist/                      # コンパイル済み JavaScript 出力
+│   ├── package.json               # Node.js プロジェクト設定
+│   └── tsconfig.json              # TypeScript 設定
+├── aseprite-extension/            # Aseprite 拡張機能（Lua）
+│   ├── package.json               # 拡張機能マニフェスト
+│   ├── init.lua                   # プラグインエントリポイントとメニュー登録
+│   ├── mcp-bridge.lua             # コマンドゲートウェイとツールディスパッチャ
+│   ├── wsclient.lua               # WebSocket クライアントモジュール
+│   ├── utils/
+│   │   └── log.lua                # ログユーティリティ
+│   └── tools/                     # 個別ツールプロセッサ
+│       ├── use-tool.lua
+│       ├── create-sprite.lua
+│       ├── focus-sprite.lua
+│       ├── pixel-edit.lua
+│       ├── fill-area.lua
+│       ├── flip.lua
+│       ├── replace-color.lua
+│       ├── image-filter.lua
+│       ├── rotate.lua
+│       ├── outline.lua
+│       ├── selection.lua
+│       ├── layer-manage.lua
+│       ├── frame-manage.lua
+│       ├── export-png.lua
+│       ├── read-pixels.lua
+│       ├── open-file.lua
+│       ├── import-image.lua
+│       ├── execute-script.lua
+│       └── get-sprite-info.lua
+├── skills/                        # DeepChat AI スキル
+│   ├── aseprite-image-drawer/     # 最小トークン描画スキル
+│   │   ├── SKILL.md
+│   │   └── references/
+│   │       └── tool-cheatsheet.md
+│   └── image-to-aseprite/         # 画像→レイヤースプライト変換スキル
+│       ├── SKILL.md
+│       └── references/
+│           ├── layer-cheatsheet.md
+│           └── layer-decomposition.md
+└── package.json                   # ルートプロジェクト設定
+```
 
 ---
 
@@ -184,28 +323,12 @@ npm run build
 緑色で (0, 0) から (50, 50) まで線を描いて。
 ```
 
----
-
-## 📁 プロジェクト構造
+```
+新しい 32x32 RGB カラーモードのスプライトを作成して。
+```
 
 ```
-aseprite-mcp/
-├── src/                          # TypeScript ソース
-│   ├── index.ts                  # エントリポイント（ブリッジ + MCP サーバー）
-│   ├── mcp-server.ts             # MCP サーバーとツール登録
-│   ├── ws-bridge.ts              # WebSocket サーバーと要求マッチング
-│   ├── protocol.ts               # メッセージプロトコル型
-│   ├── tools-proto.ts            # ツール型定義
-│   └── tools/
-│       └── use-tool.ts           # use_tool MCP 定義 + ハンドラ
-├── aseprite-extension/           # Aseprite 拡張機能（Lua）
-│   ├── package.json              # 拡張機能マニフェスト
-│   ├── mcp-bridge.lua            # WebSocket クライアント + コマンドゲートウェイ
-│   └── tools/
-│       └── use-tool.lua          # use_tool コマンドプロセッサ
-├── dist/                         # コンパイル済み JavaScript 出力
-├── package.json                  # Node.js プロジェクト設定
-└── tsconfig.json                 # TypeScript 設定
+https://example.com/sprite.png から現在のスプライトに画像をインポートして。
 ```
 
 ---
@@ -213,7 +336,8 @@ aseprite-mcp/
 ## 🧪 開発
 
 ```bash
-# ビルド
+# ビルド（mcp-server/ ディレクトリ内）
+cd mcp-server
 npm run build
 
 # 実行

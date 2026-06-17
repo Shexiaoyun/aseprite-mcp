@@ -4,6 +4,7 @@
  * 注册 use_tool 工具到 MCP Server，处理参数验证和响应映射
  */
 
+import { z } from "zod";
 import { AsepriteRequest, AsepriteResponse, ErrorCodes } from "../protocol.js";
 import {
   UseToolParams,
@@ -16,6 +17,18 @@ import {
 /**
  * MCP Tool 定义（符合 MCP SDK 格式）
  */
+const PointSchema = z.object({
+  x: z.number().describe("X coordinate"),
+  y: z.number().describe("Y coordinate"),
+});
+
+const ColorSchema = z.object({
+  r: z.number().min(0).max(255),
+  g: z.number().min(0).max(255),
+  b: z.number().min(0).max(255),
+  a: z.number().min(0).max(255).optional(),
+});
+
 export const UseToolDefinition = {
   name: "use_tool",
   description: `Execute a drawing tool in Aseprite at specified coordinates.
@@ -41,80 +54,15 @@ Examples:
 Note: Requires an active sprite to be open in Aseprite.`,
   
   inputSchema: {
-    type: "object" as const,
-    properties: {
-      tool: {
-        type: "string",
-        description: "Tool ID to use (e.g., 'pencil', 'eraser', 'paint_bucket'). Defaults to current tool if not specified.",
-        enum: SUPPORTED_TOOLS,
-      },
-      points: {
-        type: "array",
-        description: "Array of coordinates defining the drawing path. Required.",
-        items: {
-          type: "object",
-          properties: {
-            x: { type: "number", description: "X coordinate" },
-            y: { type: "number", description: "Y coordinate" },
-          },
-          required: ["x", "y"],
-        },
-      },
-      color: {
-        type: "object",
-        description: "Foreground color (RGBA). Defaults to current foreground color.",
-        properties: {
-          r: { type: "number", minimum: 0, maximum: 255 },
-          g: { type: "number", minimum: 0, maximum: 255 },
-          b: { type: "number", minimum: 0, maximum: 255 },
-          a: { type: "number", minimum: 0, maximum: 255, default: 255 },
-        },
-        required: ["r", "g", "b"],
-      },
-      bgColor: {
-        type: "object",
-        description: "Background color (RGBA). Defaults to current background color.",
-        properties: {
-          r: { type: "number", minimum: 0, maximum: 255 },
-          g: { type: "number", minimum: 0, maximum: 255 },
-          b: { type: "number", minimum: 0, maximum: 255 },
-          a: { type: "number", minimum: 0, maximum: 255, default: 255 },
-        },
-        required: ["r", "g", "b"],
-      },
-      brush: {
-        oneOf: [
-          { type: "string", description: "Brush type name" },
-          { type: "number", description: "Brush size" },
-        ],
-        description: "Brush type or size",
-      },
-      opacity: {
-        type: "number",
-        minimum: 0,
-        maximum: 255,
-        default: 255,
-        description: "Opacity (0-255)",
-      },
-      tolerance: {
-        type: "number",
-        minimum: 0,
-        maximum: 255,
-        default: 0,
-        description: "Tolerance for selection tools like magic_wand (0-255)",
-      },
-      contiguous: {
-        type: "boolean",
-        default: true,
-        description: "Whether selection should be contiguous (for magic_wand)",
-      },
-      ink: {
-        type: "string",
-        enum: [...INK_MODES],
-        description: "Ink blending mode: simple (0), alpha_compositing (1), copy_color (2), lock_alpha (3), shading (4)",
-      },
-    },
-    required: ["points"],
+    tool: z.enum(SUPPORTED_TOOLS).optional().describe("Tool ID to use (e.g., 'pencil', 'eraser', 'paint_bucket'). Defaults to current tool if not specified."),
+    points: z.array(PointSchema).min(1).describe("Array of coordinates defining the drawing path. Required."),
+    color: ColorSchema.optional().describe("Foreground color (RGBA). Defaults to current foreground color."),
+    bgColor: ColorSchema.optional().describe("Background color (RGBA). Defaults to current background color."),
+    brush: z.union([z.string(), z.number()]).optional().describe("Brush type or size"),
+    opacity: z.number().min(0).max(255).optional().describe("Opacity (0-255)"),
+    tolerance: z.number().min(0).max(255).optional().describe("Tolerance for selection tools like magic_wand (0-255)"),
+    contiguous: z.boolean().optional().describe("Whether selection should be contiguous (for magic_wand)"),
+    ink: z.enum(INK_MODES).optional().describe("Ink blending mode: simple (0), alpha_compositing (1), copy_color (2), lock_alpha (3), shading (4)"),
   },
 };
 
@@ -319,15 +267,38 @@ export function mapResponseToMcpResult(response: AsepriteResponse): {
  * 构造 Aseprite 请求
  * @param requestId 请求 ID
  * @param params 验证后的参数
+ * @param traceId 可选的链路追踪 ID
  * @returns AsepriteRequest
  */
 export function buildAsepriteRequest(
   requestId: string,
-  params: UseToolParams
+  params: UseToolParams,
+  traceId?: string
 ): AsepriteRequest {
-  return {
+  const request: AsepriteRequest = {
     request_id: requestId,
     command: "use_tool",
     params: params as unknown as Record<string, unknown>,
   };
+  if (traceId) {
+    request.trace_id = traceId;
+  }
+  return request;
 }
+
+// ── 通用工具注册对象 ──
+
+import { ToolRegistration } from "../tools-proto.js";
+
+/**
+ * use_tool 的通用注册配置
+ * 符合 ToolRegistration<UseToolParams> 接口，可被 createAsepriteToolHandler() 直接使用
+ */
+export const UseToolRegistration: ToolRegistration<UseToolParams> = {
+  name: UseToolDefinition.name,
+  description: UseToolDefinition.description,
+  inputSchema: UseToolDefinition.inputSchema,
+  validateParams: validateUseToolParams,
+  buildRequest: buildAsepriteRequest,
+  mapResponse: mapResponseToMcpResult,
+};

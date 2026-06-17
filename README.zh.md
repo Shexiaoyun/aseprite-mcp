@@ -8,6 +8,19 @@
 
 ---
 
+## 📋 系统要求
+
+### Aseprite 版本
+- **最低要求**：Aseprite v1.3-rc5 或更高版本（`app.apiVersion >= 25`）
+- **必需功能**：内置 JSON 支持（`json.encode` / `json.decode`）
+
+扩展会在初始化时自动检查版本，并通过 WebSocket 将当前版本状态通知 MCP 服务端。
+
+### Node.js
+- **版本**：v18 或更高版本
+
+---
+
 ## 📐 整体架构
 
 ```
@@ -32,7 +45,7 @@ Aseprite 的 `WebSocket()` API 只能作为**客户端**连接到 URL，无法�
 
 ### 通信流程
 
-1. **AI 客户端**通过 MCP stdio 向 **MCP 服务端**发送 `use_tool` 请求
+1. **AI 客户端**通过 MCP stdio 向 **MCP 服务端**发送工具调用请求
 2. **MCP 服务端**验证参数，生成 `request_id`，通过 **WebSocket** 发送 `AsepriteRequest`
 3. **Aseprite 扩展**接收请求，路由到对应的工具处理器，调用 `app.useTool()`
 4. **Aseprite 扩展**返回三态响应（`completed` / `failed` / `rejected`），并回显 `request_id`
@@ -51,6 +64,7 @@ Aseprite 的 `WebSocket()` API 只能作为**客户端**连接到 URL，无法�
 | **协议** | JSON (`AsepriteRequest` / `AsepriteResponse`) | 三态响应模型 |
 | **Aseprite 扩展** | Lua (Aseprite API v25+) | WebSocket 客户端、命令网关、工具分发 |
 | **工具实现** | Lua (`app.useTool()`) | 像素级绘制操作 |
+| **技能** | DeepChat skill 格式 | AI-agent 指导工作流文件 |
 
 ### 关键设计决策
 
@@ -74,7 +88,7 @@ Aseprite 的 `WebSocket()` API 只能作为**客户端**连接到 URL，无法�
 
 ```bash
 git clone https://github.com/your-org/aseprite-mcp.git
-cd aseprite-mcp
+cd aseprite-mcp/mcp-server
 npm install
 npm run build
 ```
@@ -107,7 +121,7 @@ npm run build
       "transport": "stdio",
       "command": "node",
       "args": [
-        "C:\\path\\to\\aseprite-mcp\\dist\\index.js"
+        "C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"
       ],
       "env": {
         "ASE_MCP_PORT": "9876"
@@ -126,7 +140,7 @@ npm run build
   "mcpServers": {
     "aseprite": {
       "command": "node",
-      "args": ["C:\\path\\to\\aseprite-mcp\\dist\\index.js"],
+      "args": ["C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"],
       "env": { "ASE_MCP_PORT": "9876" }
     }
   }
@@ -144,7 +158,7 @@ npm run build
       "name": "aseprite",
       "type": "stdio",
       "command": "node",
-      "args": ["C:\\path\\to\\aseprite-mcp\\dist\\index.js"]
+      "args": ["C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"]
     }
   ]
 }
@@ -155,12 +169,137 @@ npm run build
 ```json
 {
   "command": "node",
-  "args": ["/path/to/aseprite-mcp/dist/index.js"],
+  "args": ["/path/to/aseprite-mcp/mcp-server/dist/index.js"],
   "env": { "ASE_MCP_PORT": "9876" }
 }
 ```
 
 > **端口配置**：默认 WebSocket 端口为 `9876`。可通过 `--port` 命令行参数或 `ASE_MCP_PORT` 环境变量覆盖。
+
+---
+
+## 🧰 可用工具
+
+MCP 服务端注册了 **19 个工具**，覆盖所有核心 Aseprite 操作：
+
+| 工具 | 描述 |
+|------|------|
+| `use_tool` | 在指定坐标执行任意 Aseprite 工具（铅笔、橡皮、油漆桶、线条、矩形、椭圆、选择工具等） |
+| `create_sprite` | 创建指定尺寸和颜色模式的新精灵 |
+| `focus_sprite` | 按 ID、文件名或索引切换活动精灵 |
+| `pixel_edit` | 直接像素操作 — 最省 token 的绘制方式 |
+| `fill_area` | 用前景色填充当前选区 |
+| `flip` | 水平或垂直翻转（镜像）当前精灵或选区 |
+| `replace_color` | 在整个精灵中将一种颜色替换为另一种 |
+| `image_filter` | 应用滤镜：模糊、锐化、亮度/对比度、色相/饱和度、反色 |
+| `rotate` | 按任意角度旋转当前精灵或选区 |
+| `outline` | 用颜色描边（勾勒）当前选区 |
+| `selection` | 全选、反选、取消选择、边框、扩展或收缩选区 |
+| `layer_manage` | 创建、删除、复制、合并、重命名或重新排序图层 |
+| `frame_manage` | 创建、删除、导航或反转动画帧 |
+| `export_png` | 将当前精灵导出为 PNG 文件 |
+| `read_pixels` | 读取活动精灵的像素数据（支持可选的 RLE 压缩） |
+| `open_file` | 在 Aseprite 中打开外部图片文件 |
+| `import_image` | 从 URL 或本地文件路径导入图片到当前精灵 |
+| `execute_script` | 在 Aseprite 中执行任意 Lua 脚本（高级操作的逃生舱口） |
+| `get_sprite_info` | 查询当前精灵元数据（尺寸、图层、帧、调色板） |
+
+### MCP 资源
+
+| 资源 URI | 描述 |
+|---|---|
+| `aseprite://sprite/info` | 当前精灵元数据（尺寸、颜色模式、图层/帧数） |
+| `aseprite://export/latest` | 最近导出的 PNG 图片（base64，在 `export_png` 调用后可用） |
+
+---
+
+## 🧠 技能（DeepChat）
+
+仓库包含两个 **DeepChat 技能**，为 AI 辅助像素艺术提供引导式结构化工作流：
+
+| 技能 | 描述 |
+|------|------|
+| **aseprite-image-drawer** | 极简省 token 的像素绘制 — 将自然语言描述直接转换为 MCP 工具操作序列（无推理、无解释） |
+| **image-to-aseprite** | 将外部图片转换为 Aseprite 分层精灵，优化动画制作。多模态分析 → 智能分层 → 逐层重绘 → 导出验证 |
+
+技能位于 `skills/` 目录，可通过 DeepChat **设置 → 技能 → 安装** 来安装。
+
+---
+
+## 📁 项目结构
+
+```
+aseprite-mcp/
+├── mcp-server/                    # TypeScript MCP 服务端
+│   ├── src/
+│   │   ├── index.ts               # 入口（桥接 + MCP 服务端）
+│   │   ├── mcp-server.ts          # MCP 服务端与工具注册
+│   │   ├── ws-bridge.ts           # WebSocket 服务端与请求匹配
+│   │   ├── protocol.ts            # 消息协议类型
+│   │   ├── tools-proto.ts         # 工具类型定义
+│   │   ├── export-cache.ts        # 最新导出 PNG 缓存（供资源读取）
+│   │   └── tools/
+│   │       ├── index.ts           # 工具注册中心
+│   │       ├── use-tool.ts
+│   │       ├── create-sprite.ts
+│   │       ├── focus-sprite.ts
+│   │       ├── pixel-edit.ts
+│   │       ├── fill-area.ts
+│   │       ├── flip.ts
+│   │       ├── replace-color.ts
+│   │       ├── image-filter.ts
+│   │       ├── rotate.ts
+│   │       ├── outline.ts
+│   │       ├── selection.ts
+│   │       ├── layer-manage.ts
+│   │       ├── frame-manage.ts
+│   │       ├── export-png.ts
+│   │       ├── read-pixels.ts
+│   │       ├── open-file.ts
+│   │       ├── import-image.ts
+│   │       └── execute-script.ts
+│   ├── dist/                      # 编译后的 JavaScript 输出
+│   ├── package.json               # Node.js 项目配置
+│   └── tsconfig.json              # TypeScript 配置
+├── aseprite-extension/            # Aseprite 扩展（Lua）
+│   ├── package.json               # 扩展清单
+│   ├── init.lua                   # 插件入口与菜单注册
+│   ├── mcp-bridge.lua             # 命令网关与工具分发器
+│   ├── wsclient.lua               # WebSocket 客户端模块
+│   ├── utils/
+│   │   └── log.lua                # 日志工具
+│   └── tools/                     # 独立工具处理器
+│       ├── use-tool.lua
+│       ├── create-sprite.lua
+│       ├── focus-sprite.lua
+│       ├── pixel-edit.lua
+│       ├── fill-area.lua
+│       ├── flip.lua
+│       ├── replace-color.lua
+│       ├── image-filter.lua
+│       ├── rotate.lua
+│       ├── outline.lua
+│       ├── selection.lua
+│       ├── layer-manage.lua
+│       ├── frame-manage.lua
+│       ├── export-png.lua
+│       ├── read-pixels.lua
+│       ├── open-file.lua
+│       ├── import-image.lua
+│       ├── execute-script.lua
+│       └── get-sprite-info.lua
+├── skills/                        # DeepChat AI 技能
+│   ├── aseprite-image-drawer/     # 极简像素绘制技能
+│   │   ├── SKILL.md
+│   │   └── references/
+│   │       └── tool-cheatsheet.md
+│   └── image-to-aseprite/         # 图片→分层精灵转换技能
+│       ├── SKILL.md
+│       └── references/
+│           ├── layer-cheatsheet.md
+│           └── layer-decomposition.md
+└── package.json                   # 根项目配置
+```
 
 ---
 
@@ -184,28 +323,12 @@ npm run build
 用绿色画一条从 (0, 0) 到 (50, 50) 的线。
 ```
 
----
-
-## 📁 项目结构
+```
+创建一个新的 32x32 RGB 颜色模式的精灵。
+```
 
 ```
-aseprite-mcp/
-├── src/                          # TypeScript 源码
-│   ├── index.ts                  # 入口（桥接 + MCP 服务端）
-│   ├── mcp-server.ts             # MCP 服务端与工具注册
-│   ├── ws-bridge.ts              # WebSocket 服务端与请求匹配
-│   ├── protocol.ts               # 消息协议类型
-│   ├── tools-proto.ts            # 工具类型定义
-│   └── tools/
-│       └── use-tool.ts           # use_tool MCP 定义 + 处理器
-├── aseprite-extension/           # Aseprite 扩展（Lua）
-│   ├── package.json              # 扩展清单
-│   ├── mcp-bridge.lua            # WebSocket 客户端 + 命令网关
-│   └── tools/
-│       └── use-tool.lua          # use_tool 命令处理器
-├── dist/                         # 编译后的 JavaScript 输出
-├── package.json                  # Node.js 项目配置
-└── tsconfig.json                 # TypeScript 配置
+从 https://example.com/sprite.png 导入图片到当前精灵。
 ```
 
 ---
@@ -213,7 +336,8 @@ aseprite-mcp/
 ## 🧪 开发
 
 ```bash
-# 构建
+# 构建（在 mcp-server/ 目录下）
+cd mcp-server
 npm run build
 
 # 运行

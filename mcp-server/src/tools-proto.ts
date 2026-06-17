@@ -5,6 +5,21 @@
  * 可被多个具体工具实现复用
  */
 
+import { z } from "zod";
+import { AsepriteRequest, AsepriteResponse } from "./protocol.js";
+
+// ── MCP 结果类型 ──
+
+/**
+ * MCP CallToolResult 内容格式
+ * 所有工具响应映射的目标类型
+ */
+export interface McpResult {
+  [x: string]: unknown;
+  content: Array<{ type: "text"; text: string }>;
+  isError?: boolean;
+}
+
 // ── 通用类型 ──
 
 /**
@@ -114,6 +129,138 @@ export type SupportedTool = (typeof SUPPORTED_TOOLS)[number];
  */
 export function isValidTool(tool: string): tool is SupportedTool {
   return SUPPORTED_TOOLS.includes(tool as SupportedTool);
+}
+
+// ── 通用工具注册接口 ──
+
+/**
+ * Aseprite 工具注册配置
+ * 用于统一注册连接到 Aseprite 的 MCP 工具
+ * 
+ * @typeParam TParams - 验证后的参数类型
+ */
+export interface ToolRegistration<TParams> {
+  /** 工具名称（MCP 工具 ID） */
+  name: string;
+  /** 工具描述（显示给 AI Client） */
+  description: string;
+  /**
+   * 输入 Schema — Zod raw shape（ZodRawShapeCompat），
+   * 例如 { name: z.string(), age: z.number().optional() }。
+   * MCP SDK 会将其转为 z.object() 进行验证与 JSON Schema 生成。
+   */
+  inputSchema: Record<string, z.ZodTypeAny>;
+  /** 参数验证函数 */
+  validateParams: (params: unknown) => {
+    valid: boolean;
+    params?: TParams;
+    error?: string;
+  };
+  /**
+   * 构造 Aseprite 请求
+   * 支持同步和异步两种模式（异步用于 URL 下载等场景）
+   */
+  buildRequest: (requestId: string, params: TParams, traceId?: string) => AsepriteRequest | Promise<AsepriteRequest>;
+  /** 将 Aseprite 响应映射为 MCP 结果 */
+  mapResponse: (response: AsepriteResponse) => McpResult;
+}
+
+// ── 通用工具处理器工厂 ──
+
+// 延迟导入 WebSocketBridge 以避免循环依赖（实际使用时再 require）
+import type { WebSocketBridge } from "./ws-bridge.js";
+
+/**
+ * 创建 Aseprite 工具处理器（通用工厂函数）
+ * 
+ * 封装了所有 Aseprite 工具的通用调用流程：
+ * 1. 参数验证 → 2. 连接检查 → 3. 生成 IDs → 4. 构造请求 → 5. 发送 → 6. 记录 trace_id → 7. 映射响应
+ * 
+ * @param bridge WebSocket 桥接实例
+ * @param tool 工具注册配置
+ * @returns MCP 工具处理函数，可直接传给 server.registerTool()
+ * 
+ * @example
+ * server.registerTool(
+ *   tool.name,
+ *   { description: tool.description, inputSchema: tool.inputSchema },
+ *   createAsepriteToolHandler(bridge, tool)
+ * );
+ */
+export function createAsepriteToolHandler<TParams>(
+  bridge: WebSocketBridge,
+  tool: ToolRegistration<TParams>
+): (rawParams: unknown) => Promise<McpResult> {
+  return async (rawParams: unknown) => {
+    // 1. 参数验证
+    const validation = tool.validateParams(rawParams);
+    if (!validation.valid) {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Parameter validation failed: ${validation.error}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    // 2. 检查 Aseprite 连接状态
+    if (!bridge.isConnected()) {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: "Aseprite is not connected. Please ensure the Aseprite MCP extension is installed and running.",
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    // 3. 生成 requestId 和 traceId
+    const requestId = crypto.randomUUID();
+    const traceId = crypto.randomUUID();
+
+    // 4. 构造请求（支持异步，如 URL 下载）
+    const request = await tool.buildRequest(requestId, validation.params!, traceId);
+    console.log(`[mcp-server] [${traceId.substring(0, 8)}] Sending ${tool.name} request`);
+
+    // 5. 发送请求
+    const response = await bridge.send(request);
+
+    // 6. 记录 trace_id 用于跨端排查
+    if (response.trace_id) {
+      console.log(`[mcp-server] [${response.trace_id.substring(0, 8)}] Received response with status: ${response.status}`);
+    }
+
+    // 7. 映射响应为 MCP 格式
+    return tool.mapResponse(response);
+  };
+}
+
+// ── create_sprite 参数定义 ──
+
+/**
+ * create_sprite 命令参数
+ * 
+ * 对应 Aseprite API: app.command.NewFile(options)
+ * 文档: https://github.com/aseprite/api/blob/main/api/command/NewFile.md
+ */
+export interface CreateSpriteParams {
+  /** 宽度（像素），范围 1-8192 */
+  width: number;
+  /** 高度（像素），范围 1-8192 */
+  height: number;
+  /** 色彩模式，默认 RGB */
+  colorMode?: "RGB" | "INDEXED" | "GRAYSCALE";
+  /** 
+   * Sprite 名称（可选）
+   * 如果提供，将使用静默模式创建（不弹对话框），并设置文件名
+   * 如果未提供，将弹出 Aseprite 的 New File 对话框等待用户确认
+   */
+  name?: string;
 }
 
 // ── use_tool 参数定义 ──

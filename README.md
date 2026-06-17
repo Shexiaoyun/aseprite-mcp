@@ -8,6 +8,19 @@ Connect your favorite AI client (Claude, Cursor, DeepChat, etc.) directly to Ase
 
 ---
 
+## 📋 System Requirements
+
+### Aseprite Version
+- **Minimum**: Aseprite v1.3-rc5 or later (`app.apiVersion >= 25`)
+- **Required Features**: Built-in JSON support (`json.encode` / `json.decode`)
+
+The extension automatically checks the version on initialization and notifies the MCP Server of the current version status via WebSocket.
+
+### Node.js
+- **Version**: v18 or later
+
+---
+
 ## 📐 Architecture
 
 ```
@@ -32,7 +45,7 @@ Aseprite's `WebSocket()` API can only act as a **client** connecting to a URL. I
 
 ### Communication Flow
 
-1. **AI Client** sends a `use_tool` request via MCP stdio to the **MCP Server**
+1. **AI Client** sends a tool call request via MCP stdio to the **MCP Server**
 2. **MCP Server** validates parameters, generates a `request_id`, and sends an `AsepriteRequest` over **WebSocket**
 3. **Aseprite Extension** receives the request, routes to the appropriate tool handler, and calls `app.useTool()`
 4. **Aseprite Extension** returns a tri-state response (`completed` / `failed` / `rejected`) with the same `request_id`
@@ -51,6 +64,7 @@ Aseprite's `WebSocket()` API can only act as a **client** connecting to a URL. I
 | **Protocol** | JSON (`AsepriteRequest` / `AsepriteResponse`) | Tri-state response model |
 | **Aseprite Extension** | Lua (Aseprite API v25+) | WebSocket client, command gateway, tool dispatch |
 | **Tool Implementation** | Lua (`app.useTool()`) | Pixel-level drawing operations |
+| **Skills** | DeepChat skill format | AI-agent skill files for guided pixel art workflows |
 
 ### Key Design Decisions
 
@@ -74,7 +88,7 @@ Aseprite's `WebSocket()` API can only act as a **client** connecting to a URL. I
 
 ```bash
 git clone https://github.com/your-org/aseprite-mcp.git
-cd aseprite-mcp
+cd aseprite-mcp/mcp-server
 npm install
 npm run build
 ```
@@ -107,7 +121,7 @@ After restarting, open the Aseprite console (**F1**) and confirm:
       "transport": "stdio",
       "command": "node",
       "args": [
-        "C:\\path\\to\\aseprite-mcp\\dist\\index.js"
+        "C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"
       ],
       "env": {
         "ASE_MCP_PORT": "9876"
@@ -126,7 +140,7 @@ After restarting, open the Aseprite console (**F1**) and confirm:
   "mcpServers": {
     "aseprite": {
       "command": "node",
-      "args": ["C:\\path\\to\\aseprite-mcp\\dist\\index.js"],
+      "args": ["C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"],
       "env": { "ASE_MCP_PORT": "9876" }
     }
   }
@@ -144,7 +158,7 @@ Settings → MCP → Add Server:
       "name": "aseprite",
       "type": "stdio",
       "command": "node",
-      "args": ["C:\\path\\to\\aseprite-mcp\\dist\\index.js"]
+      "args": ["C:\\path\\to\\aseprite-mcp\\mcp-server\\dist\\index.js"]
     }
   ]
 }
@@ -155,12 +169,137 @@ Settings → MCP → Add Server:
 ```json
 {
   "command": "node",
-  "args": ["/path/to/aseprite-mcp/dist/index.js"],
+  "args": ["/path/to/aseprite-mcp/mcp-server/dist/index.js"],
   "env": { "ASE_MCP_PORT": "9876" }
 }
 ```
 
 > **Port Configuration**: Default WebSocket port is `9876`. Override with `--port` CLI argument or `ASE_MCP_PORT` environment variable.
+
+---
+
+## 🧰 Available Tools
+
+The MCP Server registers **19 tools** covering all core Aseprite operations:
+
+| Tool | Description |
+|------|-------------|
+| `use_tool` | Execute any Aseprite tool (pencil, eraser, paint_bucket, line, rectangle, ellipse, selection tools, etc.) at specified coordinates |
+| `create_sprite` | Create a new sprite with specified dimensions and color mode |
+| `focus_sprite` | Switch the active sprite by ID, filename, or index |
+| `pixel_edit` | Direct pixel manipulation — the most token-efficient drawing method |
+| `fill_area` | Fill the current selection with the foreground color |
+| `flip` | Flip (mirror) the current sprite or selection horizontally/vertically |
+| `replace_color` | Replace one color with another across the entire sprite |
+| `image_filter` | Apply filters: blur, sharpen, brightness/contrast, hue/saturation, invert |
+| `rotate` | Rotate the current sprite or selection by any angle |
+| `outline` | Outline (stroke) the current selection with a color |
+| `selection` | Select all, invert, deselect, border, expand, or contract selections |
+| `layer_manage` | Create, remove, duplicate, merge, rename, or reorder layers |
+| `frame_manage` | Create, remove, navigate, or reverse animation frames |
+| `export_png` | Export the current sprite as a PNG file |
+| `read_pixels` | Read pixel data from the active sprite (with optional RLE compression) |
+| `open_file` | Open an external image file in Aseprite |
+| `import_image` | Import an image from a URL or local file path into the current sprite |
+| `execute_script` | Execute arbitrary Lua script in Aseprite (escape hatch for advanced operations) |
+| `get_sprite_info` | Query current sprite metadata (dimensions, layers, frames, palette) |
+
+### MCP Resources
+
+| Resource URI | Description |
+|---|---|
+| `aseprite://sprite/info` | Current sprite metadata (dimensions, color mode, layer/frame count) |
+| `aseprite://export/latest` | Most recently exported PNG image (base64, available after `export_png` call) |
+
+---
+
+## 🧠 Skills (DeepChat)
+
+The repository includes two **DeepChat skills** that provide guided, structured workflows for AI-assisted pixel art:
+
+| Skill | Description |
+|-------|-------------|
+| **aseprite-image-drawer** | Minimal token-efficient pixel drawing — translates natural language descriptions into direct MCP tool sequences (no reasoning, no explanations) |
+| **image-to-aseprite** | Converts external images into Aseprite layered sprites optimized for animation. Multi-modal analysis → smart layer decomposition → layer-by-layer redraw → export verification |
+
+Skills are located in the `skills/` directory and can be installed in DeepChat via **Settings → Skills → Install**.
+
+---
+
+## 📁 Project Structure
+
+```
+aseprite-mcp/
+├── mcp-server/                    # TypeScript MCP Server
+│   ├── src/
+│   │   ├── index.ts               # Entry point (bridge + MCP server)
+│   │   ├── mcp-server.ts          # MCP Server & tool registration
+│   │   ├── ws-bridge.ts           # WebSocket Server & request matching
+│   │   ├── protocol.ts            # Message protocol types
+│   │   ├── tools-proto.ts         # Tool type definitions
+│   │   ├── export-cache.ts        # Latest export PNG cache (for Resource)
+│   │   └── tools/
+│   │       ├── index.ts           # Tool registration hub
+│   │       ├── use-tool.ts
+│   │       ├── create-sprite.ts
+│   │       ├── focus-sprite.ts
+│   │       ├── pixel-edit.ts
+│   │       ├── fill-area.ts
+│   │       ├── flip.ts
+│   │       ├── replace-color.ts
+│   │       ├── image-filter.ts
+│   │       ├── rotate.ts
+│   │       ├── outline.ts
+│   │       ├── selection.ts
+│   │       ├── layer-manage.ts
+│   │       ├── frame-manage.ts
+│   │       ├── export-png.ts
+│   │       ├── read-pixels.ts
+│   │       ├── open-file.ts
+│   │       ├── import-image.ts
+│   │       └── execute-script.ts
+│   ├── dist/                      # Compiled JavaScript output
+│   ├── package.json               # Node.js project config
+│   └── tsconfig.json              # TypeScript config
+├── aseprite-extension/            # Aseprite Extension (Lua)
+│   ├── package.json               # Extension manifest
+│   ├── init.lua                   # Plugin entry point & menu registration
+│   ├── mcp-bridge.lua             # Command gateway & tool dispatcher
+│   ├── wsclient.lua               # WebSocket client module
+│   ├── utils/
+│   │   └── log.lua                # Logging utility
+│   └── tools/                     # Individual tool processors
+│       ├── use-tool.lua
+│       ├── create-sprite.lua
+│       ├── focus-sprite.lua
+│       ├── pixel-edit.lua
+│       ├── fill-area.lua
+│       ├── flip.lua
+│       ├── replace-color.lua
+│       ├── image-filter.lua
+│       ├── rotate.lua
+│       ├── outline.lua
+│       ├── selection.lua
+│       ├── layer-manage.lua
+│       ├── frame-manage.lua
+│       ├── export-png.lua
+│       ├── read-pixels.lua
+│       ├── open-file.lua
+│       ├── import-image.lua
+│       ├── execute-script.lua
+│       └── get-sprite-info.lua
+├── skills/                        # DeepChat AI-agent skills
+│   ├── aseprite-image-drawer/     # Minimal pixel drawing skill
+│   │   ├── SKILL.md
+│   │   └── references/
+│   │       └── tool-cheatsheet.md
+│   └── image-to-aseprite/         # Image → layered sprite conversion skill
+│       ├── SKILL.md
+│       └── references/
+│           ├── layer-cheatsheet.md
+│           └── layer-decomposition.md
+└── package.json                   # Root project config
+```
 
 ---
 
@@ -184,28 +323,12 @@ Fill the region around (20, 20) with blue color.
 Draw a line from (0, 0) to (50, 50) in green.
 ```
 
----
-
-## 📁 Project Structure
+```
+Create a new 32x32 sprite with RGB color mode.
+```
 
 ```
-aseprite-mcp/
-├── src/                          # TypeScript source
-│   ├── index.ts                  # Entry point (bridge + MCP server)
-│   ├── mcp-server.ts             # MCP Server & tool registration
-│   ├── ws-bridge.ts              # WebSocket Server & request matching
-│   ├── protocol.ts               # Message protocol types
-│   ├── tools-proto.ts            # Tool type definitions
-│   └── tools/
-│       └── use-tool.ts           # use_tool MCP schema + handler
-├── aseprite-extension/           # Aseprite Extension (Lua)
-│   ├── package.json              # Extension manifest
-│   ├── mcp-bridge.lua            # WebSocket client + command gateway
-│   └── tools/
-│       └── use-tool.lua          # use_tool command processor
-├── dist/                         # Compiled JavaScript output
-├── package.json                  # Node.js project config
-└── tsconfig.json                 # TypeScript config
+Import an image from https://example.com/sprite.png into the current sprite.
 ```
 
 ---
@@ -213,7 +336,8 @@ aseprite-mcp/
 ## 🧪 Development
 
 ```bash
-# Build
+# Build (from mcp-server/)
+cd mcp-server
 npm run build
 
 # Run

@@ -185,10 +185,16 @@ export class WebSocketBridge extends EventEmitter {
    */
   send(request: AsepriteRequest): Promise<AsepriteResponse> {
     return new Promise((resolve) => {
+      // 记录 trace_id 用于链路追踪
+      const traceId = request.trace_id;
+      const tracePrefix = traceId ? `[${traceId.substring(0, 8)}] ` : "";
+
       // 检查连接状态
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        console.warn(`[ws-bridge] ${tracePrefix}Aseprite not connected, returning error`);
         resolve({
           request_id: request.request_id,
+          trace_id: traceId,
           status: "failed",
           error: {
             code: ErrorCodes.NOT_CONNECTED,
@@ -203,8 +209,10 @@ export class WebSocketBridge extends EventEmitter {
       // 设置请求超时定时器
       const timer = setTimeout(() => {
         this.pendingRequests.delete(request.request_id);
+        console.warn(`[ws-bridge] ${tracePrefix}Request timed out after ${this.requestTimeoutMs}ms`);
         resolve({
           request_id: request.request_id,
+          trace_id: traceId,
           status: "failed",
           error: {
             code: ErrorCodes.TIMEOUT,
@@ -227,8 +235,10 @@ export class WebSocketBridge extends EventEmitter {
         // 发送失败（极少发生，如连接突然断开）
         clearTimeout(timer);
         this.pendingRequests.delete(request.request_id);
+        console.error(`[ws-bridge] ${tracePrefix}Failed to send request:`, err);
         resolve({
           request_id: request.request_id,
+          trace_id: traceId,
           status: "failed",
           error: {
             code: ErrorCodes.CONNECTION_LOST,
@@ -284,6 +294,12 @@ export class WebSocketBridge extends EventEmitter {
     if (!response.request_id) {
       console.warn("[ws-bridge] Message missing request_id:", response);
       return;
+    }
+
+    // 记录 trace_id（如果存在）用于链路追踪
+    const respTraceId = response.trace_id;
+    if (respTraceId) {
+      console.log(`[ws-bridge] [${respTraceId.substring(0, 8)}] Received response for ${response.request_id} with status: ${response.status}`);
     }
 
     // 匹配 pending

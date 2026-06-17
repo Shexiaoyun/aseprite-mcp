@@ -8,7 +8,7 @@
   "categories": ["Scripts"],
   "contributes": {
     "scripts": [
-      { "path": "./mcp-bridge.lua" }
+      { "path": "./init.lua" }
     ]
   }
 }
